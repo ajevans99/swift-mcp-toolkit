@@ -3,6 +3,14 @@ import JSONSchemaBuilder
 import MCP
 import OrderedCollections
 
+/// The outcome of parsing and validating a call's arguments.
+enum ArgumentParsing<Parameters> {
+  /// The arguments conform to the tool's schema.
+  case parsed(Parameters)
+  /// The arguments were refused; the associated result is the response for the call.
+  case rejected(CallTool.Result)
+}
+
 extension MCPTool {
   /// Converts raw MCP argument values into the strongly typed ``MCPTool/Parameters`` payload.
   ///
@@ -38,52 +46,79 @@ extension MCPTool {
     argumentsMayBeOmitted: Bool,
     messaging: M
   ) async throws -> CallTool.Result {
-    let params: Parameters
+    switch parseArguments(
+      arguments,
+      argumentsMayBeOmitted: argumentsMayBeOmitted,
+      messaging: messaging
+    ) {
+    case .rejected(let result):
+      return result
+    case .parsed(let params):
+      let result = try await callToolResult(with: params)
+      if let structuredTool = self as? any MCPToolWithStructuredOutput {
+        return structuredTool.validateStructuredOutputResult(
+          result,
+          messaging: messaging
+        )
+      }
+      return result
+    }
+  }
+
+  /// Parses and validates `arguments` against ``MCPTool/parameters``.
+  ///
+  /// A failure is returned as the ``ResponseMessaging`` result for the call, so callers can answer
+  /// the request without running the tool.
+  func parseArguments<M: ResponseMessaging>(
+    _ arguments: [String: MCP.Value],
+    argumentsMayBeOmitted: Bool,
+    messaging: M
+  ) -> ArgumentParsing<Parameters> {
     let reportsMissingArguments = argumentsMayBeOmitted && arguments.isEmpty
     do {
       let object = try OrderedDictionary(
         uniqueKeysWithValues: arguments.map { ($0.key, try JSONValue(value: $0.value)) }
       )
-      params = try parameters.parseAndValidate(.object(object))
+      return .parsed(try parameters.parseAndValidate(.object(object)))
     } catch ParseAndValidateIssue.parsingFailed(let parseIssues) {
       if reportsMissingArguments {
-        return messaging.missingArguments(.init(toolName: name))
+        return .rejected(messaging.missingArguments(.init(toolName: name)))
       }
-      return messaging.parsingFailed(
-        .init(toolName: name, issues: parseIssues)
+      return .rejected(
+        messaging.parsingFailed(
+          .init(toolName: name, issues: parseIssues)
+        )
       )
     } catch ParseAndValidateIssue.validationFailed(let validationResult) {
       if reportsMissingArguments {
-        return messaging.missingArguments(.init(toolName: name))
+        return .rejected(messaging.missingArguments(.init(toolName: name)))
       }
-      return messaging.validationFailed(
-        .init(toolName: name, result: validationResult)
+      return .rejected(
+        messaging.validationFailed(
+          .init(toolName: name, result: validationResult)
+        )
       )
     } catch ParseAndValidateIssue.parsingAndValidationFailed(let parseErrors, let validationResult)
     {
       if reportsMissingArguments {
-        return messaging.missingArguments(.init(toolName: name))
+        return .rejected(messaging.missingArguments(.init(toolName: name)))
       }
-      return messaging.parsingAndValidationFailed(
-        .init(
-          toolName: name,
-          parseIssues: parseErrors,
-          validationResult: validationResult
+      return .rejected(
+        messaging.parsingAndValidationFailed(
+          .init(
+            toolName: name,
+            parseIssues: parseErrors,
+            validationResult: validationResult
+          )
         )
       )
     } catch {
-      return messaging.unexpectedError(
-        .init(toolName: name, error: error)
+      return .rejected(
+        messaging.unexpectedError(
+          .init(toolName: name, error: error)
+        )
       )
     }
-    let result = try await callToolResult(with: params)
-    if let structuredTool = self as? any MCPToolWithStructuredOutput {
-      return structuredTool.validateStructuredOutputResult(
-        result,
-        messaging: messaging
-      )
-    }
-    return result
   }
 
   /// Runs ``performCall(arguments:argumentsMayBeOmitted:messaging:)`` and reports unexpected errors

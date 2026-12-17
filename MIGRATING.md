@@ -62,13 +62,17 @@ await server.addResource(HTMLPageResource())
   fail keep producing the parsing and validation messages.
 - **Errors.** Errors thrown from `call(with:)` and failed validation still become `isError` results. `MCPError`s and cancellation
   propagate to the SDK, so a cancelled request is cancelled rather than reported as a tool error.
+- **Validation happens before tasks.** Arguments are parsed and validated before the SDK can turn the call into a task, so a
+  task-capable client that sends invalid arguments to a task-eligible tool receives the `isError` result inline instead of a task
+  that then fails.
 - **Annotations.** `Tool.Annotations` is now an array-literal set of hints. `MCPTool.annotations` defaults to `[]` instead of `nil`.
 - **`MCPTool.callToolResult(with:)`** keeps its signature. If you override it, your override still runs.
 
 ## Content and metadata
 
 - `ToolContentItem(imageData:mimeType:)` and `ToolContentItem(audioData:mimeType:)` take `Data`, not a base64 `String`. The SDK
-  encodes the base64 for you.
+  encodes the base64 for you. The old `String` overloads remain only as `unavailable` stubs, so existing call sites fail to compile
+  with the message "Pass Data; swift-sdk 1.0 carries binary content as Data" instead of silently double-encoding.
 
   ```swift
   // Before

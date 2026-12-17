@@ -8,15 +8,17 @@ extension Server {
   /// overloads. The toolkit contributes the typed layer on top:
   ///
   /// 1. Arguments are converted to ``JSONValue``, then parsed and validated against
-  ///    ``MCPTool/parameters``. Failures are formatted by `messaging`.
+  ///    ``MCPTool/parameters``. Failures are formatted by `messaging` and returned inline, before
+  ///    any task is created, so a task-capable client gets the `isError` result directly.
   /// 2. ``MCPTool/call(with:)`` runs with the validated ``MCPTool/Parameters``. Inside it,
-  ///    ``ToolCallContext/current`` exposes the SDK's request/task context.
+  ///    ``ToolCallContext/current`` exposes the SDK's request/task context. The arguments are
+  ///    parsed again inside the task body because ``MCPTool/Parameters`` is not `Sendable`.
   /// 3. For ``MCPToolWithStructuredOutput`` tools the structured output is validated against
   ///    ``MCPToolWithStructuredOutput/outputSchema`` before it is returned.
   ///
-  /// The call runs through the SDK's task support: when the server is configured with
-  /// `serveTasks(with:)`, the tool's ``MCPTool/execution`` decides whether clients may run it as a
-  /// background task. Without task support the call runs inline with the request.
+  /// Once the arguments are valid, the call runs through the SDK's task support: when the server is
+  /// configured with `serveTasks(with:)`, the tool's ``MCPTool/execution`` decides whether clients
+  /// may run it as a background task. Without task support the call runs inline with the request.
   ///
   /// The SDK reports omitted and empty `arguments` identically, so an empty payload that does not
   /// satisfy the schema is reported through ``ResponseMessaging/missingArguments(_:)``. The SDK also
@@ -48,7 +50,17 @@ extension Server {
   ) throws -> ToolRegistration {
     let definition = try tool.toTool()
     return addTool(definition) { arguments, context in
-      try await context.runAsTask { taskContext in
+      // Reject invalid arguments before the SDK can turn the call into a task, so clients get the
+      // `isError` result immediately.
+      if case .rejected(let result) = tool.parseArguments(
+        arguments,
+        argumentsMayBeOmitted: true,
+        messaging: messaging
+      ) {
+        return result
+      }
+
+      return try await context.runAsTask { taskContext in
         try await ToolCallContext.$current.withValue(taskContext) {
           try await tool.serveCall(
             arguments: arguments,

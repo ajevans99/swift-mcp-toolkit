@@ -44,6 +44,28 @@ private struct ContextTool: MCPTool {
   }
 }
 
+private struct TaskAdditionTool: MCPTool {
+  let name = "task_addition"
+  var execution: Tool.Execution? { .taskOptional }
+
+  struct Parameters: Sendable {
+    let left: Int
+    let right: Int
+  }
+
+  var parameters: some JSONSchemaComponent<Parameters> {
+    JSONObject {
+      JSONProperty(key: "left") { JSONInteger() }.required()
+      JSONProperty(key: "right") { JSONInteger() }.required()
+    }
+    .map { Parameters(left: $0.0, right: $0.1) }
+  }
+
+  func call(with arguments: Parameters) async throws(ToolError) -> Content {
+    ToolContentItem(text: "\(arguments.left + arguments.right)")
+  }
+}
+
 private struct BoundedOutputTool: MCPToolWithStructuredOutput {
   let name = "bounded"
   let result: Int
@@ -238,22 +260,7 @@ struct ToolRegistryTests {
     await server.serveTasks(with: TaskManager())
     try await server.addTool(ContextTool())
 
-    let (clientTransport, serverTransport) = InMemoryTransport.makePair()
-    try await server.start(transport: serverTransport)
-    let client = Client(
-      name: "Task Client",
-      version: "1.0.0",
-      configuration: [
-        .tasks(
-          minimumPollInterval: .milliseconds(10),
-          augmentation: .whenSupported,
-          requestedTimeToLive: .seconds(60)
-        )
-      ]
-    )
-
-    do {
-      _ = try await client.connect(transport: clientTransport)
+    try await withTaskCapableClient(to: server) { client, _ in
       switch try await client.submitToolCall(name: "context") {
       case .task(let handle):
         let result = try await handle.result()
@@ -261,13 +268,51 @@ struct ToolRegistryTests {
       case .completed:
         Issue.record("Expected the tool to run as a task")
       }
-    } catch {
-      await client.disconnect()
-      await server.stop()
-      throw error
     }
-    await client.disconnect()
-    await server.stop()
+  }
+
+  @Test("Invalid arguments are answered inline, not as a task")
+  func invalidArgumentsDoNotCreateTasks() async throws {
+    let server = Server(name: "Task Server", version: "1.0.0")
+    await server.serveTasks(with: TaskManager())
+    try await server.addTool(TaskAdditionTool())
+
+    try await withTaskCapableClient(to: server) { client, _ in
+      // Sanity check: valid arguments to the same tool by the same client do become a task.
+      switch try await client.submitToolCall(
+        name: "task_addition",
+        arguments: ["left": 1, "right": 2]
+      )
+      {
+      case .task(let handle):
+        #expect(try await handle.result().content == [.text("3")])
+      case .completed:
+        Issue.record("Expected valid arguments to run as a task")
+      }
+
+      let invalidArguments: [[String: Value]] = [
+        ["left": "one", "right": 2],
+        ["left": 1],
+        [:],
+      ]
+      for arguments in invalidArguments {
+        switch try await client.submitToolCall(name: "task_addition", arguments: arguments) {
+        case .task:
+          Issue.record("Invalid arguments \(arguments) must not create a task")
+        case .completed(let result):
+          #expect(result.isError == true)
+          #expect(text(of: result).isEmpty == false)
+        }
+      }
+
+      let missing = try await client.submitToolCall(name: "task_addition")
+      guard case .completed(let missingResult) = missing else {
+        Issue.record("Missing arguments must not create a task")
+        return
+      }
+      #expect(missingResult.isError == true)
+      #expect(text(of: missingResult) == "Missing arguments for tool task_addition")
+    }
   }
 
   @Test("ToolCallContext is nil outside a server request")

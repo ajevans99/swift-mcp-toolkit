@@ -313,7 +313,8 @@ The structured output is automatically validated against your `Output` schema an
 ### Progress, Tasks and Request Context
 
 Tools registered with `addTool` run inside the SDK's task machinery. Declare `execution` to let
-capable clients run a slow tool as a task, and use `ToolCallContext.current` to report progress or reach
+capable clients run a slow tool as a task. Arguments are validated before any task is created, so invalid
+arguments get an inline `isError` result rather than a task that fails. Use `ToolCallContext.current` to report progress or reach
 the SDK's `HandlerContext` for the request:
 
 ```swift

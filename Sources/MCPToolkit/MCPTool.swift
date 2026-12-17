@@ -239,6 +239,26 @@ public struct ToolContentItem: Sendable, ExpressibleByStringLiteral,
     self.content = .audio(audioData, mimeType: mimeType)
   }
 
+  /// Unavailable: pass the raw image bytes as `Data`.
+  @available(
+    *,
+    unavailable,
+    message: "Pass Data; swift-sdk 1.0 carries binary content as Data"
+  )
+  public init(imageData: String, mimeType: String, metadata: [String: String]? = nil) {
+    fatalError("unavailable")
+  }
+
+  /// Unavailable: pass the raw audio bytes as `Data`.
+  @available(
+    *,
+    unavailable,
+    message: "Pass Data; swift-sdk 1.0 carries binary content as Data"
+  )
+  public init(audioData: String, mimeType: String) {
+    fatalError("unavailable")
+  }
+
   /// Creates an embedded resource content item.
   public init(resourceUri: String, mimeType: String, text: String? = nil) {
     self.content = .resource(
