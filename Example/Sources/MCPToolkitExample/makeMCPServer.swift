@@ -1,18 +1,12 @@
 import MCPToolkit
 
-func makeMCPServer() async -> Server {
-  let server = Server(
-    name: "MCPToolkit Example Server",
-    version: "0.1.0",
-    capabilities: .init(tools: .init(listChanged: true))
-  )
+func makeMCPServer() async throws -> Server {
+  let server = Server(name: "MCPToolkit Example Server", version: "0.2.0")
 
-  await server.register(tools: [
-    GreetingTool(),
-    MathTool(),
-    WeatherTool(),
-    StockQuoteTool(),
-  ])
+  try await server.addTool(GreetingTool())
+  try await server.addTool(MathTool())
+  try await server.addTool(WeatherTool())
+  try await server.addTool(StockQuoteTool())
 
   return server
 }

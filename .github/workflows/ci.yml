@@ -13,11 +13,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: [linux, macos, ios, watchos, tvos]
-        swift: ["6.0"]
+        platform: [linux, macos, ios, watchos, tvos, visionos]
+        swift: ["6.2"]
         include:
           - platform: linux
             os: ubuntu-latest
+            container: swift:6.2-noble
           - platform: macos
             os: macos-15
           - platform: ios
@@ -26,9 +27,19 @@ jobs:
             os: macos-15
           - platform: tvos
             os: macos-15
+          - platform: visionos
+            os: macos-15
+    container: ${{ matrix.container }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+
+      # MCP Swift SDK 1.0 needs Swift 6.2.3, which ships with Xcode 26.2.
+      - name: Select Xcode (Apple platforms)
+        if: matrix.platform != 'linux'
+        run: |
+          sudo xcode-select -s "/Applications/Xcode_26.2.app"
+          xcodebuild -version
 
       # Not working https://github.com/swift-actions/setup-swift/issues/739
       # - name: Set up Swift ${{ matrix.swift }}
@@ -55,21 +66,15 @@ jobs:
         run: swift --version
 
       - name: Build (Linux/macOS)
-        if: matrix.platform != 'ios'
+        if: matrix.platform == 'linux' || matrix.platform == 'macos'
         run: swift build -v
 
       - name: Test (Linux/macOS)
-        if: matrix.platform != 'ios'
+        if: matrix.platform == 'linux' || matrix.platform == 'macos'
         run: swift test -v
 
-      - name: Select Xcode (iOS/watchOS/tvOS)
-        if: matrix.platform == 'ios' || matrix.platform == 'watchos' || matrix.platform == 'tvos'
-        run: |
-          sudo xcode-select -s "/Applications/Xcode.app"
-          xcodebuild -version
-
-      - name: Cache Xcode SPM artifacts (iOS/watchOS/tvOS)
-        if: matrix.platform == 'ios' || matrix.platform == 'watchos' || matrix.platform == 'tvos'
+      - name: Cache Xcode SPM artifacts (iOS/watchOS/tvOS/visionOS)
+        if: matrix.platform != 'linux' && matrix.platform != 'macos'
         uses: actions/cache@v6
         with:
           path: |
@@ -82,8 +87,8 @@ jobs:
             ${{ runner.os }}-xcode-spm-
             ${{ runner.os }}-xcode-
 
-      - name: Build on iOS Simulator
-        if: matrix.platform == 'ios'
+      - name: Build for ${{ matrix.platform }}
+        if: matrix.platform != 'linux' && matrix.platform != 'macos'
         run: |
           set -o pipefail && xcodebuild \
             -scheme swift-mcp-toolkit \
@@ -91,18 +96,10 @@ jobs:
             -skipPackagePluginValidation -skipMacroValidation \
             build | xcbeautify --renderer github-actions
 
-      - name: Build on watchOS/tvOS Simulator
-        if: matrix.platform == 'watchos' || matrix.platform == 'tvos'
-        run: |
-          set -o pipefail && xcodebuild \
-            -scheme swift-mcp-toolkit \
-            -destination generic/platform=${{ matrix.platform }} \
-            -skipPackagePluginValidation -skipMacroValidation \
-            build | xcbeautify
-
   build-example:
     name: Build Example CLI
     runs-on: ubuntu-latest
+    container: swift:6.2-noble
     steps:
       - name: Checkout
         uses: actions/checkout@v7

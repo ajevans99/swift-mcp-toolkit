@@ -1,3 +1,5 @@
+import Foundation
+
 /// A strongly typed interface for exposing Swift functions as tools in a Model Context Protocol server.
 ///
 /// Conforming types define the JSON Schema for their expected arguments and map incoming `tools/call`
@@ -5,8 +7,9 @@
 /// and type safety, while remaining fully compatible with the MCP specification.
 ///
 /// Use the [``JSONSchemaBuilder`` DSL or the ``Schemable`` protocol](https://github.com/ajevans99/swift-json-schema) to describe your parameters.
-/// Once registered, the tool’s schema and metadata will be surfaced automatically through
-/// `tools/list`, and its handler will be invoked on `tools/call`.
+/// Once registered with `Server.addTool(_:messaging:)`, the tool’s schema and metadata are surfaced
+/// through the MCP Swift SDK's tool registry (`tools/list`), and `tools/call` requests are validated
+/// against the schema and routed to your handler.
 ///
 /// ```swift
 /// struct GreetingTool: MCPTool {
@@ -17,10 +20,12 @@
 ///     let name: String
 ///   }
 ///
-///   func call(with arguments: Parameters) async throws -> Content {
+///   func call(with arguments: Parameters) async throws(ToolError) -> Content {
 ///     "Hello, \(arguments.name)!"
 ///   }
 /// }
+///
+/// try await server.addTool(GreetingTool())
 /// ```
 public protocol MCPTool: Sendable {
   /// Type alias for the content produced by the result builder.
@@ -40,9 +45,17 @@ public protocol MCPTool: Sendable {
   /// Arbitrary metadata, useful for OpenAI tooling. This appears in `tools/list`.
   var meta: [String: JSONValue]? { get }
 
+  /// Declares whether clients may run this tool as a task.
+  ///
+  /// This is published in `tools/list` as `execution`. When a server is configured with
+  /// `Server.serveTasks(with:)`, `.taskOptional` lets capable clients run the tool in the background
+  /// and `.taskRequired` refuses clients that cannot. Inside the tool, use ``ToolCallContext/current``
+  /// to report progress or ask the client for input. The default is `nil` (no declaration).
+  var execution: Tool.Execution? { get }
+
   /// Optional result-level metadata. Override to provide metadata with each tool call result.
   ///
-  /// This metadata is included in the `CallTool.Result` as `_meta` and can be used for:
+  /// This metadata is included in the `CallTool.Result` as `meta` (`_meta` on the wire) and can be used for:
   /// - Caching hints for the client
   /// - Cost or performance information
   /// - Rate limiting details
@@ -141,13 +154,13 @@ extension MCPTool {
       let contentItems = try await call(with: arguments) as Content
       return try CallTool.Result(
         content: contentItems.map { $0.toToolContent() },
-        _meta: resultMeta.metadata
+        meta: resultMeta.metadata
       )
     } catch let error as ToolError {
       return try CallTool.Result(
         content: error.content.map { $0.toToolContent() },
         isError: true,
-        _meta: resultMeta.metadata
+        meta: resultMeta.metadata
       )
     }
   }
@@ -161,11 +174,16 @@ extension MCPTool {
 
   /// Default implementation that emits no annotations.
   public var annotations: Tool.Annotations {
-    nil
+    []
   }
 
   /// Default implementation that emits no metadata.
   public var meta: [String: JSONValue]? {
+    nil
+  }
+
+  /// Default implementation that makes no task-support declaration.
+  public var execution: Tool.Execution? {
     nil
   }
 
@@ -195,28 +213,36 @@ public struct ToolContentItem: Sendable, ExpressibleByStringLiteral,
 
   /// Creates a text content item.
   public init(text: String) {
-    self.content = .text(text: text, annotations: nil, _meta: nil)
+    self.content = .text(text)
   }
 
   /// Creates an image content item.
-  public init(imageData: String, mimeType: String, metadata: [String: String]? = nil) {
+  ///
+  /// - Parameters:
+  ///   - imageData: The raw image bytes. The SDK base64-encodes them on the wire.
+  ///   - mimeType: The image's MIME type, such as `image/png`.
+  ///   - metadata: Optional string metadata attached to the content block.
+  public init(imageData: Data, mimeType: String, metadata: [String: String]? = nil) {
     self.content = .image(
-      data: imageData,
+      imageData,
       mimeType: mimeType,
-      annotations: nil,
-      _meta: metadata.map { Metadata(additionalFields: $0.mapValues { .string($0) }) }
+      meta: metadata.map { Metadata(fields: $0.mapValues { .string($0) }) }
     )
   }
 
   /// Creates an audio content item.
-  public init(audioData: String, mimeType: String) {
-    self.content = .audio(data: audioData, mimeType: mimeType, annotations: nil, _meta: nil)
+  ///
+  /// - Parameters:
+  ///   - audioData: The raw audio bytes. The SDK base64-encodes them on the wire.
+  ///   - mimeType: The audio's MIME type, such as `audio/wav`.
+  public init(audioData: Data, mimeType: String) {
+    self.content = .audio(audioData, mimeType: mimeType)
   }
 
   /// Creates an embedded resource content item.
   public init(resourceUri: String, mimeType: String, text: String? = nil) {
     self.content = .resource(
-      resource: .text(text ?? "", uri: resourceUri, mimeType: mimeType)
+      .text(text ?? "", uri: resourceUri, mimeType: mimeType)
     )
   }
 
@@ -226,7 +252,7 @@ public struct ToolContentItem: Sendable, ExpressibleByStringLiteral,
   }
 
   public init(stringLiteral value: String) {
-    self.content = .text(text: value, annotations: nil, _meta: nil)
+    self.content = .text(value)
   }
 
   /// Converts to the underlying MCP `Tool.Content` type.
@@ -238,7 +264,7 @@ public struct ToolContentItem: Sendable, ExpressibleByStringLiteral,
 extension Optional where Wrapped == [String: JSONValue] {
   var metadata: Metadata? {
     get throws {
-      try map { try Metadata(additionalFields: $0.mapValues { try MCP.Value(value: $0) }) }
+      try map { try Metadata(fields: $0.mapValues { try MCP.Value(value: $0) }) }
     }
   }
 }

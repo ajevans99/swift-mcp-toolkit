@@ -90,16 +90,12 @@ struct JSONSchemaConversionTests {
     }
   }
 
-  @Test func nestedValuesAndDataKeepTheirShape() throws {
+  @Test func nestedValuesKeepTheirShape() throws {
     let json = try JSONValue.parse(
       #"{"values":[null,true,"text",9223372036854775807,0.1],"empty":{}}"#
     )
     #expect(try JSONValue(value: MCP.Value(value: json)) == json)
     #expect(try MCP.Value(schemaValue: .boolean(false)) == .bool(false))
-    #expect(
-      try JSONValue(value: .data(mimeType: "text/plain", Data("hi".utf8)))
-        == .object(["mimeType": "text/plain", "data": "aGk="])
-    )
     let invalid = try JSONValue.parse(#"{"nested":[1e1000]}"#)
     #expect(throws: JSONNumberLiteral.ConversionError.outOfRange) {
       try MCP.Value(value: invalid)
@@ -112,7 +108,7 @@ struct JSONSchemaConversionTests {
       $0.unexpectedError = { context in
         #expect(context.error as? JSONNumberLiteral.ConversionError == .nonFinite)
         return .init(
-          content: [.text(text: "numeric conversion failed", annotations: nil, _meta: nil)],
+          content: [.text("numeric conversion failed")],
           isError: true
         )
       }
@@ -122,9 +118,7 @@ struct JSONSchemaConversionTests {
       messaging: messaging
     )
     #expect(result.isError == true)
-    #expect(
-      result.content == [.text(text: "numeric conversion failed", annotations: nil, _meta: nil)]
-    )
+    #expect(result.content == [.text("numeric conversion failed")])
   }
 
   @Test(arguments: [Double.nan, Double.infinity, -Double.infinity])
@@ -132,7 +126,7 @@ struct JSONSchemaConversionTests {
     let result = try await NumericStructuredTool(value: .double(double)).call(arguments: [:])
     #expect(result.isError == true)
     #expect(result.structuredContent == nil)
-    #expect(result._meta?["cached"] == .bool(true))
+    #expect(result.meta?["cached"] == .bool(true))
     guard case .text(let text, _, _) = result.content.first else {
       Issue.record("Expected an explicit structured output error")
       return
@@ -178,41 +172,27 @@ struct JSONSchemaConversionTests {
     }
   }
 
-  @Test func serverReportsConversionFailures() async throws {
+  @Test func addToolReportsUnrepresentableNumbersAtRegistration() async throws {
     let metadata: [String: JSONValue] = ["number": try JSONValue.parse("1e1000")]
     let tool = NumericMetadataTool(meta: metadata, resultMeta: metadata)
-    let transport = TestTransport()
     let server = Server(name: "Numeric Test Server", version: "1.0.0")
-    await server.register(tools: [tool])
-    try await server.start(transport: transport)
 
-    do {
-      let encoder = JSONEncoder()
-      let decoder = JSONDecoder()
-      await transport.push(try encoder.encode(ListTools.request(.init())))
-      let listResponses = try await transport.waitForSent(count: 1)
-      let listResponse = try decoder.decode(
-        Response<ListTools>.self,
-        from: #require(listResponses.first)
-      )
-      #expect(throws: (any Error).self) { try listResponse.result.get() }
-
-      await transport.push(
-        try encoder.encode(CallTool.request(.init(name: tool.name, arguments: [:])))
-      )
-      let callResponses = try await transport.waitForSent(count: 1)
-      let callResponse = try decoder.decode(
-        Response<CallTool>.self,
-        from: #require(callResponses.first)
-      )
-      #expect(try callResponse.result.get().isError == true)
-    } catch {
-      await transport.finish()
-      await server.stop()
-      throw error
+    await #expect(throws: JSONNumberLiteral.ConversionError.outOfRange) {
+      try await server.addTool(tool)
     }
-    await transport.finish()
-    await server.stop()
+    #expect(await server.registeredTools.isEmpty)
+  }
+
+  @Test func serverReportsResultMetadataConversionFailures() async throws {
+    let metadata: [String: JSONValue] = ["number": try JSONValue.parse("1e1000")]
+    let tool = NumericMetadataTool(meta: nil, resultMeta: metadata)
+    let server = Server(name: "Numeric Test Server", version: "1.0.0")
+    try await server.addTool(tool)
+
+    try await withConnectedClient(to: server) { client, _ in
+      let result = try await client.callTool(name: tool.name)
+      #expect(result.isError == true)
+    }
   }
 }
 
@@ -243,7 +223,7 @@ private struct NumericStructuredTool: MCPToolWithStructuredOutput {
     .init(
       content: [],
       structuredContent: Optional.some(value),
-      _meta: Metadata(additionalFields: ["cached": .bool(true)])
+      meta: Metadata(fields: ["cached": .bool(true)])
     )
   }
 }
