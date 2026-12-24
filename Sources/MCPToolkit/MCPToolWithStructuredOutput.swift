@@ -164,13 +164,13 @@ extension MCPToolWithStructuredOutput {
       return try CallTool.Result(
         content: contentItems.map { $0.toToolContent() },
         structuredContent: output,
-        _meta: resultMeta.metadata
+        meta: resultMeta.metadata
       )
     } catch let error as ToolError {
       return try CallTool.Result(
         content: error.content.map { $0.toToolContent() },
         isError: true,
-        _meta: resultMeta.metadata
+        meta: resultMeta.metadata
       )
     }
   }
@@ -194,8 +194,8 @@ extension MCPToolWithStructuredOutput {
           issue: (issue as? ParseAndValidateIssue) ?? .decodingFailed(issue)
         )
       )
-      if errorResult._meta == nil {
-        errorResult._meta = result._meta
+      if errorResult.meta == nil {
+        errorResult.meta = result.meta
       }
       return errorResult
     }

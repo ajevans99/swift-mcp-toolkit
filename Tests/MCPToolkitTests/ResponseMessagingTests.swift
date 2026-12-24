@@ -42,14 +42,10 @@ struct ResponseMessagingTests {
 
     let unknown = messaging.unknownTool(.init(requestedName: "mystery"))
     #expect(unknown.isError == true)
-    #expect(unknown.content == [.text(text: "Unknown tool: mystery", annotations: nil, _meta: nil)])
+    #expect(unknown.content == [.text("Unknown tool: mystery")])
 
     let missingArguments = messaging.missingArguments(.init(toolName: "addition"))
-    #expect(
-      missingArguments.content == [
-        .text(text: "Missing arguments for tool addition", annotations: nil, _meta: nil)
-      ]
-    )
+    #expect(missingArguments.content == [.text("Missing arguments for tool addition")])
   }
 
   @Test("call(arguments:) surfaces override for parsing failures")
@@ -59,13 +55,7 @@ struct ResponseMessagingTests {
         #expect(context.toolName == "addition")
         #expect(!context.issues.isEmpty)
         return .init(
-          content: [
-            .text(
-              text: "Custom parse failure for \(context.toolName)",
-              annotations: nil,
-              _meta: nil
-            )
-          ],
+          content: [.text("Custom parse failure for \(context.toolName)")],
           isError: true
         )
       }
@@ -73,13 +63,7 @@ struct ResponseMessagingTests {
         #expect(context.toolName == "addition")
         #expect(!context.parseIssues.isEmpty)
         return .init(
-          content: [
-            .text(
-              text: "Custom parse failure for \(context.toolName)",
-              annotations: nil,
-              _meta: nil
-            )
-          ],
+          content: [.text("Custom parse failure for \(context.toolName)")],
           isError: true
         )
       }
@@ -94,16 +78,11 @@ struct ResponseMessagingTests {
     )
 
     #expect(result.isError == true)
-    #expect(
-      result.content == [
-        .text(text: "Custom parse failure for addition", annotations: nil, _meta: nil)
-      ]
-    )
+    #expect(result.content == [.text("Custom parse failure for addition")])
   }
 
-  @Test("Server.register uses custom messaging for toolkit errors")
+  @Test("Server.addTool uses custom messaging for toolkit errors")
   func serverUsesCustomMessaging() async throws {
-    let transport = TestTransport()
     let server = Server(name: "Messaging Server", version: "1.0.0")
     let tool = AdditionTool()
 
@@ -111,48 +90,20 @@ struct ResponseMessagingTests {
       overrides.missingArguments = { context in
         #expect(context.toolName == tool.name)
         return .init(
-          content: [
-            .text(text: "Provide args for \(context.toolName)!", annotations: nil, _meta: nil)
-          ],
-          isError: true
-        )
-      }
-      overrides.toolThrew = { context in
-        return .init(
-          content: [.text(text: "Tool boom: \(context.error)", annotations: nil, _meta: nil)],
+          content: [.text("Provide args for \(context.toolName)!")],
           isError: true
         )
       }
     }
 
-    await server.register(tools: [tool], messaging: messaging)
-    try await server.start(transport: transport)
+    try await server.addTool(tool, messaging: messaging)
 
-    do {
-      let encoder = JSONEncoder()
-      let decoder = JSONDecoder()
-
-      await transport.push(
-        try encoder.encode(CallTool.request(.init(name: tool.name, arguments: nil)))
-      )
-
-      let responses = try await transport.waitForSent(count: 1)
-      let data = try #require(responses.first)
-      let response = try decoder.decode(Response<CallTool>.self, from: data)
-      let result = try response.result.get()
+    try await withConnectedClient(to: server) { client, _ in
+      let result = try await client.callTool(name: tool.name)
 
       #expect(result.isError == true)
-      #expect(
-        result.content == [.text(text: "Provide args for addition!", annotations: nil, _meta: nil)]
-      )
-    } catch {
-      await transport.finish()
-      await server.stop()
-      throw error
+      #expect(result.content == [.text("Provide args for addition!")])
     }
-
-    await transport.finish()
-    await server.stop()
   }
 
   @Test("Structured output messaging has a default implementation")

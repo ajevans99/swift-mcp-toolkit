@@ -4,7 +4,7 @@ Thanks for your interest in contributing!
 
 ## Development setup
 
-- Requires Swift 6.0+
+- Requires Swift 6.2.3+ (Xcode 26.2+ on Apple platforms), matching the MCP Swift SDK 1.0 toolchain floor
 - Format code with `make format` and ensure lint passes with `make lint`
 - Run tests with `swift test`
 

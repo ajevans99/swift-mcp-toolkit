@@ -7,15 +7,17 @@ Build Model Context Protocol (MCP) tools in Swift using structured concurrency, 
 The MCP specification standardises how AI assistants discover and invoke server-side tools. This package focuses on the tooling surface that server authors most frequently implement:
 
 - `MCPTool` defines a strongly typed contract between your Swift code and `tools/call` requests.
-- `Server/register(tools:messaging:)` wires those tools into the SDK's `Server` actor so clients can list and execute them, while exposing hooks for customising toolkit-managed responses.
+- `Server/addTool(_:messaging:)` registers a tool in the SDK 1.0 tool registry, so clients can list and execute it, while exposing hooks for customising toolkit-managed responses.
 - `MCPTool/call(arguments:)` bridges raw MCP arguments into validated Swift values using `JSONSchemaBuilder`.
+- `MCPTool/languageModelTool(messaging:)` exposes the same tool to an on-device Foundation Models `LanguageModelSession` on supported OS versions.
 
 ### Why MCPToolkit?
 
 - **Spec-aligned defaults** – input schemas and validation mirror the
-  [MCP tools spec](https://spec.modelcontextprotocol.io/specification/2024-11-05/server/tools/).
+  [MCP tools spec](https://modelcontextprotocol.io/specification/latest/server/tools).
 - **Type-safe ergonomics** – swift-json-schema's builders and macros keeps your tool parameters expressive while avoiding manual JSON parsing and validation.
 - **Concurrency-first** – tools are `Sendable` and embrace Swift's `async`/`await`.
+- **Built on the SDK registry** – toolkit tools coexist with tools added through `swift-sdk`'s own `addTool`.
 
 ### How to Adopt
 
@@ -45,24 +47,16 @@ The MCP specification standardises how AI assistants discover and invoke server-
 2. **Register Tools** on your `Server` and optionally tailor messaging:
 
    ```swift
-   let server = Server(
-     name: "Weather Station",
-     version: "1.0.0",
-     capabilities: .init(tools: .init(listChanged: true))
-   )
+   let server = Server(name: "Weather Station", version: "1.0.0")
 
-   await server.register(
-     tools: [WeatherTool()],
+   try await server.addTool(
+     WeatherTool(),
      messaging: ResponseMessagingFactory.defaultWithOverrides { overrides in
        overrides.toolThrew = { context in
          CallTool.Result(
-            content: [
-              .text(
-                text: "Weather machine failure: \(context.error.localizedDescription)",
-                annotations: nil,
-                _meta: nil
-              )
-            ],
+           content: [
+             .text("Weather machine failure: \(context.error.localizedDescription)")
+           ],
            isError: true
          )
        }
@@ -70,7 +64,27 @@ The MCP specification standardises how AI assistants discover and invoke server-
    )
    ```
 
+   `addTool` throws if the tool's schemas contain numbers MCP cannot represent exactly, and returns a
+   `ToolRegistration` that removes the tool when you call it.
+
 3. **Respond to Clients** – incoming `tools/call` requests are parsed, validated, and routed without additional glue code.
+
+### Progress and Tasks
+
+Set `MCPTool/execution` to let capable clients run a tool as a task. Inside the tool,
+`ToolCallContext/current` exposes the SDK's task context for progress reporting and the request's `HandlerContext`.
+It is `nil` when a tool runs outside a server request.
+
+### Foundation Models
+
+On macOS, iOS and visionOS 26 and watchOS 27, `MCPTool/languageModelTool(messaging:)` wraps a tool as a
+`FoundationModels.Tool`, and `@Schemable` types can adopt `Generable` with an empty extension.
+The conversion to a `GenerationSchema` guides the model with the part of the JSON Schema that generation can
+express (types, required properties, ranges, array sizes, enums and choices). Keywords such as `pattern`, `format`,
+`minLength`, `maxLength` and `multipleOf` are not enforced while the model generates, exclusive bounds become inclusive, and
+the recursive part of a `$dynamicRef` is unconstrained. These constraints are still enforced when the generated
+arguments are validated, and violations surface as an error result or a `ParseAndValidateIssue`. See
+`FoundationModels/GenerationSchema/init(schema:name:)` for the full table.
 
 ### Error Handling
 
@@ -181,16 +195,10 @@ struct DocumentWithImagesResource: MCPResource {
 Register resources on your server:
 
 ```swift
-let server = Server(
-  name: "Documentation Server",
-  version: "1.0.0",
-  capabilities: .init(resources: .init(listChanged: true))
-)
+let server = Server(name: "Documentation Server", version: "1.0.0")
 
-await server.register(resources: [
-  DocumentationResource(),
-  HTMLPageResource()
-])
+await server.addResource(DocumentationResource())
+await server.addResource(HTMLPageResource())
 ```
 
 ## Topics
@@ -200,10 +208,12 @@ await server.register(resources: [
 - `MCPTool`
 - `MCPTool/call(arguments:)`
 - `MCPTool/toTool()`
+- `MCPTool/execution`
+- `ToolCallContext`
 - `ToolError`
 - `ToolContentItem`
 - `ToolContentBuilder`
-- `Server/register(tools:messaging:)`
+- `Server/addTool(_:messaging:)`
 - `ResponseMessaging`
 - `DefaultResponseMessaging`
 - `ResponseMessagingFactory`
@@ -214,4 +224,10 @@ await server.register(resources: [
 - `MCPResource/content`
 - `ResourceContentItem`
 - `Group`
-- `Server/register(resources:)`
+- `Server/addResource(_:)`
+
+### Foundation Models
+
+- `MCPLanguageModelTool`
+- `MCPTool/languageModelTool(messaging:)`
+- `FoundationModels/GenerationSchema/init(schema:name:)`

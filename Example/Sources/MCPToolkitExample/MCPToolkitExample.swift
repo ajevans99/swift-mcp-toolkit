@@ -48,13 +48,9 @@ struct MCPToolkitExampleCommand: AsyncParsableCommand {
   }
 
   private func runStdio() async throws {
-    let server = await makeMCPServer()
-    let transport = StdioTransport()
-    try await transport.connect()
-    defer { Task { await transport.disconnect() } }
-
-    try await server.start(transport: transport)
-    await server.waitUntilCompleted()
+    let server = try await makeMCPServer()
+    try await server.start(transport: StdioTransport())
+    try await server.waitUntilFinished()
   }
 
   private func runHTTP() async throws {
@@ -80,19 +76,17 @@ struct MCPToolkitExampleCommand: AsyncParsableCommand {
 
     let components = makePathComponents(from: endpoint)
 
-    app.on(.POST, components, body: .collect(maxSize: "1mb")) {
-      request async throws -> Vapor.Response in
-      let server = await makeMCPServer()
-      let transport = VaporStreamableHTTPTransport(logger: app.logger)
-      try await server.start(transport: transport)
-      return try await transport.handlePost(request)
+    let router = MCPHTTPRouter { try await makeMCPServer() }
+    try await router.start()
+
+    app.on(.POST, components, body: .collect(maxSize: "1mb")) { request async -> Vapor.Response in
+      await router.handle(request)
     }
 
-    app.on(.GET, components) { request async throws -> Vapor.Response in
-      let server = await makeMCPServer()
-      let transport = VaporStreamableHTTPTransport(logger: app.logger)
-      try await server.start(transport: transport)
-      return await transport.handleGet(request)
+    for method in [HTTPMethod.GET, .DELETE] {
+      app.on(method, components) { request async -> Vapor.Response in
+        await router.handle(request)
+      }
     }
 
     do {

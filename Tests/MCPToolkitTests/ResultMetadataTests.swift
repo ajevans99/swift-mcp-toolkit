@@ -90,14 +90,14 @@ struct ErrorTool: MCPTool {
 @Suite("Result metadata")
 struct ResultMetadataTests {
 
-  @Test("Tool result includes _meta when provided")
+  @Test("Tool result includes meta when provided")
   func testToolResultMeta() async throws {
     let tool = CachedTool()
     let result = try await tool.callToolResult(with: CachedToolParameters(input: "test"))
 
-    #expect(result._meta != nil)
-    #expect(result._meta?["cached"] == .bool(true))
-    #expect(result._meta?["ttl"] == .int(3600))
+    #expect(result.meta != nil)
+    #expect(result.meta?["cached"] == .bool(true))
+    #expect(result.meta?["ttl"] == .int(3600))
   }
 
   @Test("Tool without metadata returns nil fields")
@@ -105,7 +105,7 @@ struct ResultMetadataTests {
     let tool = SimpleTool()
     let result = try await tool.callToolResult(with: SimpleToolParameters(input: "test"))
 
-    #expect(result._meta == nil)
+    #expect(result.meta == nil)
   }
 
   @Test("Structured output tool includes metadata")
@@ -114,9 +114,9 @@ struct ResultMetadataTests {
     let result = try await tool.callToolResult(with: StructuredToolParameters(value: 5))
 
     #expect(result.structuredContent != nil)
-    #expect(result._meta != nil)
-    #expect(result._meta?["computation"] == .string("simple"))
-    #expect(result._meta?["cost"] == .double(0.001))
+    #expect(result.meta != nil)
+    #expect(result.meta?["computation"] == .string("simple"))
+    #expect(result.meta?["cost"] == .double(0.001))
   }
 
   @Test("Error results include metadata")
@@ -125,7 +125,7 @@ struct ResultMetadataTests {
     let result = try await tool.callToolResult(with: ErrorToolParameters(shouldFail: true))
 
     #expect(result.isError == true)
-    #expect(result._meta != nil)
-    #expect(result._meta?["attempts"] == .int(1))
+    #expect(result.meta != nil)
+    #expect(result.meta?["attempts"] == .int(1))
   }
 }

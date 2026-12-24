@@ -56,6 +56,6 @@ extension MCPResource {
         return Resource.Content.blob(base64Data, uri: item.uri ?? uri, mimeType: item.mimeType)
       }
     }
-    return try ReadResource.Result(contents: resourceContents, _meta: resultMeta.metadata)
+    return try ReadResource.Result(contents: resourceContents, meta: resultMeta.metadata)
   }
 }

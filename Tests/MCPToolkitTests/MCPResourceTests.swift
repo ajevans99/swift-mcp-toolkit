@@ -86,7 +86,7 @@ struct MCPResourceTests {
     #expect(result.contents.count == 1)
 
     let textContent = result.contents.first
-    #expect(textContent?.text == "Hello, world!")
+    #expect(textContent?.textValue == "Hello, world!")
     #expect(textContent?.uri == "text://simple")
   }
 
@@ -95,8 +95,8 @@ struct MCPResourceTests {
     let resource = MetadataResource()
     let result = try await resource.read(uri: resource.uri)
 
-    #expect(result._meta?["version"] == .int(2))
-    #expect(result._meta?["cached"] == .bool(true))
+    #expect(result.meta?["version"] == .int(2))
+    #expect(result.meta?["cached"] == .bool(true))
   }
 
   @Test("read() respects MIME types")
@@ -108,7 +108,7 @@ struct MCPResourceTests {
 
     let content = result.contents.first
     #expect(content?.mimeType == "text/html")
-    #expect(content?.text?.contains("Widget content") == true)
+    #expect(content?.textValue?.contains("Widget content") == true)
   }
 
   @Test("read() handles multiple content items")
@@ -119,15 +119,15 @@ struct MCPResourceTests {
     #expect(result.contents.count == 3)
 
     let first = result.contents[0]
-    #expect(first.text?.contains("# Markdown Content") == true)
+    #expect(first.textValue?.contains("# Markdown Content") == true)
     #expect(first.mimeType == "text/markdown")
 
     let second = result.contents[1]
-    #expect(second.text?.contains("<h1>HTML Content</h1>") == true)
+    #expect(second.textValue?.contains("<h1>HTML Content</h1>") == true)
     #expect(second.mimeType == "text/html")
 
     let third = result.contents[2]
-    #expect(third.text == "Plain text content")
+    #expect(third.textValue == "Plain text content")
   }
 
   @Test("Group uses custom separator")
@@ -138,7 +138,7 @@ struct MCPResourceTests {
     #expect(result.contents.count == 1)
 
     let content = result.contents.first
-    #expect(content?.text == "apple, banana, cherry")
+    #expect(content?.textValue == "apple, banana, cherry")
   }
 
   @Test("read() handles binary blob content")
@@ -161,16 +161,16 @@ struct MCPResourceTests {
     #expect(result.contents.count == 1)
 
     let content = result.contents.first
-    #expect(content?.blob != nil)
-    #expect(content?.text == nil)
+    #expect(content?.blobData != nil)
+    #expect(content?.textValue == nil)
     #expect(content?.mimeType == "image/png")
     #expect(content?.uri == "data://image")
 
-    // Verify the blob can be decoded back to Data
-    if let blob = content?.blob, let data = Data(base64Encoded: blob) {
-      #expect(data.count > 0)
+    // Verify the base64 input was decoded into the original PNG bytes
+    if let data = content?.blobData {
+      #expect(data.prefix(4) == Data([0x89, 0x50, 0x4E, 0x47]))
     } else {
-      Issue.record("Failed to decode blob back to Data")
+      Issue.record("Expected binary resource content")
     }
   }
 
@@ -207,20 +207,20 @@ struct MCPResourceTests {
 
     // First item should be text
     let first = result.contents[0]
-    #expect(first.text != nil)
-    #expect(first.blob == nil)
+    #expect(first.textValue != nil)
+    #expect(first.blobData == nil)
     #expect(first.mimeType == "text/markdown")
 
     // Second item should be blob
     let second = result.contents[1]
-    #expect(second.text == nil)
-    #expect(second.blob != nil)
+    #expect(second.textValue == nil)
+    #expect(second.blobData != nil)
     #expect(second.mimeType == "image/png")
 
     // Third item should be text
     let third = result.contents[2]
-    #expect(third.text != nil)
-    #expect(third.blob == nil)
+    #expect(third.textValue != nil)
+    #expect(third.blobData == nil)
     #expect(third.mimeType == "text/markdown")
   }
 
@@ -351,7 +351,7 @@ struct MCPResourceTests {
     let content = result.contents.first
     #expect(content?.uri == "doc://parent/child")
     #expect(content?.mimeType == "text/plain")
-    #expect(content?.text == "Line 1\nLine 2")
+    #expect(content?.textValue == "Line 1\nLine 2")
   }
 
   @Test("read() handles blob content with custom URI")
@@ -376,7 +376,7 @@ struct MCPResourceTests {
     let content = result.contents.first
     #expect(content?.uri == "doc://images/red-pixel.png")
     #expect(content?.mimeType == "image/png")
-    #expect(content?.blob != nil)
+    #expect(content?.blobData != nil)
   }
 
   @Test("read() handles mixed URIs with fallback")
@@ -422,74 +422,78 @@ struct MCPResourceTests {
 
 @Suite("Resource server integration")
 struct ResourceServerIntegrationTests {
-  @Test("register(resources:) responds to resources/list")
+  @Test("addResource responds to resources/list")
   func serverHandlesResourcesList() async throws {
-    let transport = TestTransport()
     let server = Server(name: "Resource Server", version: "1.0.0")
     let resource = SimpleTextResource()
 
-    await server.register(resources: [resource])
-    try await server.start(transport: transport)
+    await server.addResource(resource)
 
-    do {
-      let encoder = JSONEncoder()
-      let decoder = JSONDecoder()
-
-      await transport.push(try encoder.encode(ListResources.request(.init())))
-
-      let responses = try await transport.waitForSent(count: 1)
-      let data = try #require(responses.first)
-      let response = try decoder.decode(Response<ListResources>.self, from: data)
-      let result = try response.result.get()
+    try await withConnectedClient(to: server) { client, _ in
+      let result = try await client.listResources()
       let registeredResource = try #require(result.resources.first)
 
       #expect(registeredResource.uri == resource.uri)
       #expect(registeredResource.name == resource.name)
       #expect(registeredResource.description == resource.description)
-    } catch {
-      await transport.finish()
-      await server.stop()
-      throw error
     }
-
-    await transport.finish()
-    await server.stop()
   }
 
-  @Test("register(resources:) responds to resources/read")
+  @Test("addResource responds to resources/read")
   func serverHandlesResourcesRead() async throws {
-    let transport = TestTransport()
     let server = Server(name: "Resource Server", version: "1.0.0")
     let resource = SimpleTextResource()
 
-    await server.register(resources: [resource])
-    try await server.start(transport: transport)
+    await server.addResource(resource)
 
-    do {
-      let encoder = JSONEncoder()
-      let decoder = JSONDecoder()
-
-      await transport.push(
-        try encoder.encode(ReadResource.request(.init(uri: resource.uri)))
-      )
-
-      let responses = try await transport.waitForSent(count: 1)
-      let data = try #require(responses.first)
-      let response = try decoder.decode(Response<ReadResource>.self, from: data)
-      let result = try response.result.get()
+    try await withConnectedClient(to: server) { client, _ in
+      let result = try await client.readResource(uri: resource.uri)
 
       #expect(result.contents.count == 1)
 
       let content = result.contents.first
-      #expect(content?.text == "Hello, world!")
+      #expect(content?.textValue == "Hello, world!")
       #expect(content?.uri == resource.uri)
-    } catch {
-      await transport.finish()
-      await server.stop()
-      throw error
+    }
+  }
+
+  @Test("addResource coexists with SDK resources and reports unknown URIs")
+  func serverCoexistsWithSDKResources() async throws {
+    let server = Server(name: "Resource Server", version: "1.0.0")
+    let registration = await server.addResource(SimpleTextResource())
+    await server.addResource(
+      Resource(name: "sdk", uri: "sdk://plain", mimeType: "text/plain")
+    ) { _ in
+      ReadResource.Result(contents: [.text("from sdk", uri: "sdk://plain")])
     }
 
-    await transport.finish()
-    await server.stop()
+    try await withConnectedClient(to: server) { client, _ in
+      let uris = try await client.listResources().resources.map(\.uri)
+      #expect(uris.contains("text://simple"))
+      #expect(uris.contains("sdk://plain"))
+
+      let sdkContent = try await client.readResource(uri: "sdk://plain").contents.first
+      #expect(sdkContent?.textValue == "from sdk")
+
+      await #expect(throws: MCPError.self) {
+        _ = try await client.readResource(uri: "text://missing")
+      }
+
+      await registration.remove()
+      let remaining = try await client.listResources().resources.map(\.uri)
+      #expect(remaining == ["sdk://plain"])
+    }
+  }
+
+  @Test("Deprecated register(resources:) still registers resources")
+  @available(*, deprecated)
+  func deprecatedRegisterStillWorks() async throws {
+    let server = Server(name: "Resource Server", version: "1.0.0")
+    await server.register(resources: [SimpleTextResource()])
+
+    try await withConnectedClient(to: server) { client, _ in
+      let result = try await client.readResource(uri: "text://simple")
+      #expect(result.contents.first?.textValue == "Hello, world!")
+    }
   }
 }

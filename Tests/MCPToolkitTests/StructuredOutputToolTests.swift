@@ -54,9 +54,9 @@ private struct InvalidStructuredOutputTool: MCPToolWithStructuredOutput {
 
   func callToolResult(with arguments: Parameters) async throws -> CallTool.Result {
     CallTool.Result(
-      content: [.text(text: "bad structured output", annotations: nil, _meta: nil)],
+      content: [.text("bad structured output")],
       structuredContent: .string("not an object"),
-      _meta: Metadata(additionalFields: ["cached": .bool(true)])
+      meta: Metadata(fields: ["cached": .bool(true)])
     )
   }
 }
@@ -78,13 +78,7 @@ struct StructuredOutputToolTests {
     #expect(result.structuredContent?.objectValue?["humidity"]?.intValue == 65)
 
     #expect(
-      result.content == [
-        .text(
-          text: "Weather for Seattle is 22.5C with partly cloudy.",
-          annotations: nil,
-          _meta: nil
-        )
-      ]
+      result.content == [.text("Weather for Seattle is 22.5C with partly cloudy.")]
     )
   }
 
@@ -106,9 +100,9 @@ struct StructuredOutputToolTests {
     ])
 
     #expect(result.isError == true)
-    #expect(result._meta?["cached"] == .bool(true))
+    #expect(result.meta?["cached"] == .bool(true))
 
-    guard case .text(text: let message, annotations: _, _meta: _)? = result.content.first else {
+    guard case .text(let message, _, _)? = result.content.first else {
       Issue.record("Expected a textual error message")
       return
     }

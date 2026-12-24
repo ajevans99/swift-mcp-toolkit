@@ -21,11 +21,6 @@ extension JSONValue {
           uniqueKeysWithValues: o.map { ($0.key, try JSONValue(value: $0.value)) }
         )
       )
-    case .data(let mimeType, let data):
-      self = .object([
-        "mimeType": mimeType.map { .string($0) } ?? .null,
-        "data": .string(data.base64EncodedString()),
-      ])
     }
   }
 }

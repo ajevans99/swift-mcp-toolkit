@@ -13,22 +13,41 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: [linux, macos, ios, watchos, tvos]
-        swift: ["6.0"]
+        platform: [linux, macos, ios, watchos, tvos, visionos]
+        swift: ["6.2"]
         include:
           - platform: linux
             os: ubuntu-latest
+            container: swift:6.2-noble
+          # The macOS leg builds with SwiftPM on Xcode 26.2 (Swift 6.2.3), the package's floor.
           - platform: macos
             os: macos-15
+            xcode: "26.2"
+          # xcodebuild in Xcode 26.2 resolves packages as tools version 6.2.1 and rejects
+          # the 6.2.3 manifests of this package and swift-sdk, so these legs use Xcode 26.3.
           - platform: ios
             os: macos-15
+            xcode: "26.3"
           - platform: watchos
             os: macos-15
+            xcode: "26.3"
           - platform: tvos
             os: macos-15
+            xcode: "26.3"
+          - platform: visionos
+            os: macos-15
+            xcode: "26.3"
+    container: ${{ matrix.container }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+
+      - name: Select Xcode (Apple platforms)
+        if: matrix.platform != 'linux'
+        run: |
+          sudo xcode-select -s "/Applications/Xcode_${{ matrix.xcode }}.app"
+          xcodebuild -version
+          swift --version
 
       # Not working https://github.com/swift-actions/setup-swift/issues/739
       # - name: Set up Swift ${{ matrix.swift }}
@@ -46,7 +65,9 @@ jobs:
             ~/.swiftpm
             ~/.cache/org.swift.swiftpm
             ~/Library/Caches/org.swift.swiftpm
-          key: ${{ runner.os }}-swiftpm-${{ matrix.swift }}-${{ hashFiles('**/Package.resolved') }}
+          # A literal path, not '**': in container jobs the post step re-hashes on the host,
+          # where the container's root-owned .build cannot be walked.
+          key: ${{ runner.os }}-swiftpm-${{ matrix.swift }}-${{ hashFiles('Package.swift') }}
           restore-keys: |
             ${{ runner.os }}-swiftpm-${{ matrix.swift }}-
             ${{ runner.os }}-swiftpm-
@@ -55,21 +76,15 @@ jobs:
         run: swift --version
 
       - name: Build (Linux/macOS)
-        if: matrix.platform != 'ios'
+        if: matrix.platform == 'linux' || matrix.platform == 'macos'
         run: swift build -v
 
       - name: Test (Linux/macOS)
-        if: matrix.platform != 'ios'
+        if: matrix.platform == 'linux' || matrix.platform == 'macos'
         run: swift test -v
 
-      - name: Select Xcode (iOS/watchOS/tvOS)
-        if: matrix.platform == 'ios' || matrix.platform == 'watchos' || matrix.platform == 'tvos'
-        run: |
-          sudo xcode-select -s "/Applications/Xcode.app"
-          xcodebuild -version
-
-      - name: Cache Xcode SPM artifacts (iOS/watchOS/tvOS)
-        if: matrix.platform == 'ios' || matrix.platform == 'watchos' || matrix.platform == 'tvos'
+      - name: Cache Xcode SPM artifacts (iOS/watchOS/tvOS/visionOS)
+        if: matrix.platform != 'linux' && matrix.platform != 'macos'
         uses: actions/cache@v6
         with:
           path: |
@@ -77,13 +92,13 @@ jobs:
             ~/Library/Caches/com.apple.dt.Xcode/Downloads
             ~/.swiftpm
             ~/Library/Caches/org.swift.swiftpm
-          key: ${{ runner.os }}-xcode-spm-${{ hashFiles('**/Package.resolved') }}
+          key: ${{ runner.os }}-xcode-spm-${{ hashFiles('Package.swift') }}
           restore-keys: |
             ${{ runner.os }}-xcode-spm-
             ${{ runner.os }}-xcode-
 
-      - name: Build on iOS Simulator
-        if: matrix.platform == 'ios'
+      - name: Build for ${{ matrix.platform }}
+        if: matrix.platform != 'linux' && matrix.platform != 'macos'
         run: |
           set -o pipefail && xcodebuild \
             -scheme swift-mcp-toolkit \
@@ -91,18 +106,10 @@ jobs:
             -skipPackagePluginValidation -skipMacroValidation \
             build | xcbeautify --renderer github-actions
 
-      - name: Build on watchOS/tvOS Simulator
-        if: matrix.platform == 'watchos' || matrix.platform == 'tvos'
-        run: |
-          set -o pipefail && xcodebuild \
-            -scheme swift-mcp-toolkit \
-            -destination generic/platform=${{ matrix.platform }} \
-            -skipPackagePluginValidation -skipMacroValidation \
-            build | xcbeautify
-
   build-example:
     name: Build Example CLI
     runs-on: ubuntu-latest
+    container: swift:6.2-noble
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -115,7 +122,7 @@ jobs:
             ~/.swiftpm
             ~/.cache/org.swift.swiftpm
             ~/Library/Caches/org.swift.swiftpm
-          key: ${{ runner.os }}-swiftpm-${{ hashFiles('**/Package.resolved') }}
+          key: ${{ runner.os }}-swiftpm-${{ hashFiles('Package.swift', 'Example/Package.swift') }}
           restore-keys: |
             ${{ runner.os }}-swiftpm-
             ${{ runner.os }}-swiftpm-
