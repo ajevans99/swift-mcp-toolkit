@@ -19,27 +19,35 @@ jobs:
           - platform: linux
             os: ubuntu-latest
             container: swift:6.2-noble
+          # The macOS leg builds with SwiftPM on Xcode 26.2 (Swift 6.2.3), the package's floor.
           - platform: macos
             os: macos-15
+            xcode: "26.2"
+          # xcodebuild in Xcode 26.2 resolves packages as tools version 6.2.1 and rejects
+          # the 6.2.3 manifests of this package and swift-sdk, so these legs use Xcode 26.3.
           - platform: ios
             os: macos-15
+            xcode: "26.3"
           - platform: watchos
             os: macos-15
+            xcode: "26.3"
           - platform: tvos
             os: macos-15
+            xcode: "26.3"
           - platform: visionos
             os: macos-15
+            xcode: "26.3"
     container: ${{ matrix.container }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
-      # MCP Swift SDK 1.0 needs Swift 6.2.3, which ships with Xcode 26.2.
       - name: Select Xcode (Apple platforms)
         if: matrix.platform != 'linux'
         run: |
-          sudo xcode-select -s "/Applications/Xcode_26.2.app"
+          sudo xcode-select -s "/Applications/Xcode_${{ matrix.xcode }}.app"
           xcodebuild -version
+          swift --version
 
       # Not working https://github.com/swift-actions/setup-swift/issues/739
       # - name: Set up Swift ${{ matrix.swift }}
@@ -57,7 +65,9 @@ jobs:
             ~/.swiftpm
             ~/.cache/org.swift.swiftpm
             ~/Library/Caches/org.swift.swiftpm
-          key: ${{ runner.os }}-swiftpm-${{ matrix.swift }}-${{ hashFiles('**/Package.resolved') }}
+          # A literal path, not '**': in container jobs the post step re-hashes on the host,
+          # where the container's root-owned .build cannot be walked.
+          key: ${{ runner.os }}-swiftpm-${{ matrix.swift }}-${{ hashFiles('Package.swift') }}
           restore-keys: |
             ${{ runner.os }}-swiftpm-${{ matrix.swift }}-
             ${{ runner.os }}-swiftpm-
@@ -82,7 +92,7 @@ jobs:
             ~/Library/Caches/com.apple.dt.Xcode/Downloads
             ~/.swiftpm
             ~/Library/Caches/org.swift.swiftpm
-          key: ${{ runner.os }}-xcode-spm-${{ hashFiles('**/Package.resolved') }}
+          key: ${{ runner.os }}-xcode-spm-${{ hashFiles('Package.swift') }}
           restore-keys: |
             ${{ runner.os }}-xcode-spm-
             ${{ runner.os }}-xcode-
@@ -112,7 +122,7 @@ jobs:
             ~/.swiftpm
             ~/.cache/org.swift.swiftpm
             ~/Library/Caches/org.swift.swiftpm
-          key: ${{ runner.os }}-swiftpm-${{ hashFiles('**/Package.resolved') }}
+          key: ${{ runner.os }}-swiftpm-${{ hashFiles('Package.swift', 'Example/Package.swift') }}
           restore-keys: |
             ${{ runner.os }}-swiftpm-
             ${{ runner.os }}-swiftpm-
